@@ -1,4 +1,5 @@
 ﻿using cloudFinal.DataStructures;
+using cloudFinal.Models;
 using Microsoft.Azure.Cosmos;
 using System;
 using System.Collections.Generic;
@@ -9,6 +10,7 @@ using System.Drawing;
 using System.IO;
 using System.Linq;
 using System.Text;
+using System.Text.Json;
 using System.Threading.Tasks;
 using System.Windows.Forms;
 
@@ -28,8 +30,10 @@ namespace cloudFinal
         private string logFolderName = ConfigurationManager.AppSettings["Log Folder"];
         private string logFileName = ConfigurationManager.AppSettings["Log File Name"];
         private CosmosClient myCosmosClient;
-        private bool dbSelected = false;
         
+        private string selectedDB;
+        private string selectedTable;
+
         public Form1()
         {
             InitializeComponent();
@@ -296,42 +300,6 @@ namespace cloudFinal
         {
             await LoadEx38DataAsync();
         }
-        private string selectedDB;
-        private string selectedTable;
-        private void dataGridView_Ex38_CellClick_1(object sender, DataGridViewCellEventArgs e)
-        {
-            try
-            {
-                selectedDB =
-                    dataGridView_Ex38.Rows[e.RowIndex]
-                        .Cells["DatabaseName"].Value.ToString();
-
-                selectedTable =
-                    dataGridView_Ex38.Rows[e.RowIndex]
-                        .Cells["ContainerName"].Value.ToString();
-
-                WriteToLog($"User selected DB '{selectedDB}' and Table '{selectedTable}'");
-
-                MessageBox.Show(
-                    $"Selected DB: {selectedDB}\nSelected Table: {selectedTable}",
-                    "Selection",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Information);
-                this.Text = $"DB: {selectedDB}  Table: {selectedTable}";
-            }
-            catch (Exception ex)
-            {
-                WriteToLog("ERROR selecting DB/Table: " + ex.Message);
-
-                MessageBox.Show(
-                    "Failed to select database/table.\nCheck log file.",
-                    "Selection Error",
-                    MessageBoxButtons.OK,
-                    MessageBoxIcon.Error);
-            }
-
-        }
-
         private void button_refreshLoggerData_Click(object sender, EventArgs e)
         {
             getUpdatedLogData();
@@ -362,6 +330,145 @@ namespace cloudFinal
         {
             getUpdatedLogData();
             
+        }
+
+        private void dataGridView_Ex38_CellDoubleClick(object sender, DataGridViewCellEventArgs e)
+        {
+            try
+            {
+                selectedDB =
+                    dataGridView_Ex38.Rows[e.RowIndex]
+                        .Cells["DatabaseName"].Value.ToString();
+
+                selectedTable =
+                    dataGridView_Ex38.Rows[e.RowIndex]
+                        .Cells["ContainerName"].Value.ToString();
+
+                WriteToLog($"User selected DB '{selectedDB}' and Table '{selectedTable}'");
+
+                MessageBox.Show(
+                    $"Selected DB: {selectedDB}\nSelected Table: {selectedTable}",
+                    "Selection",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Information);
+                this.Text = $"DB: {selectedDB}  Table: {selectedTable}";
+            }
+            catch (Exception ex)
+            {
+                WriteToLog("ERROR selecting DB/Table: " + ex.Message);
+
+                MessageBox.Show(
+                    "Failed to select database/table.\nCheck log file.",
+                    "Selection Error",
+                    MessageBoxButtons.OK,
+                    MessageBoxIcon.Error);
+            }
+        }
+
+        private async void button_performActivityInCloud(object sender, EventArgs e)
+        {
+            string selectedActivity = radioButton_insert.Checked ? "insert" : radioButton_delete.Checked ? "delete" : "replace";
+            if (!radioButton_delete.Checked&&!radioButton_insert.Checked&&!radioButton_replace.Checked)
+            {
+                MessageBox.Show("no Action Selected", "Select action", MessageBoxButtons.OK, MessageBoxIcon.Error);
+            }
+            else
+            {
+                string hotelAsStr = jsonRichTextBox.Text;
+                bool validJson = checkJsonValidation(hotelAsStr);
+                if (validJson)
+                {
+                    try
+                    {
+                        List<Hotel> hotels = Hotel.ConvertStringIntoList(hotelAsStr);
+
+                        await performActivityInCloud(selectedActivity, selectedDB, selectedTable, hotels);
+                    }
+                    catch(Exception ex) {
+                        MessageBox.Show("Somthing related to the json file went wrong: " + ex.Message, "error", MessageBoxButtons.OK, MessageBoxIcon.Stop);
+                            }
+                }
+                else
+                {
+                    MessageBox.Show("json invalid,try again", "unvalid json", MessageBoxButtons.OK, MessageBoxIcon.Stop);
+                    return;
+                }
+            }
+        }
+
+        private bool checkJsonValidation(string hotelAsStr)
+        {
+            try
+            {
+                JsonDocument.Parse(hotelAsStr);
+                return true;
+            }
+            catch {
+                MessageBox.Show("json invalid,try again", "unvalid json", MessageBoxButtons.OK, MessageBoxIcon.Stop);
+                return false;
+                
+            }
+        }
+
+        private async Task performActivityInCloud(string selectedActivity, string db, string tb, List<Hotel> hotels)
+        {
+            Microsoft.Azure.Cosmos.Container container = myCosmosClient.GetContainer(db, tb);
+            try
+            {
+                foreach (Hotel hotel in hotels)
+                {
+                    if (selectedActivity == "insert")
+                        await container.CreateItemAsync<Hotel>(hotel);
+                    else if (selectedActivity == "delete")
+                        await container.DeleteItemAsync<Hotel>(hotel.id, new PartitionKey(hotel.id));
+                    else if (selectedActivity == "replace")
+                        await container.ReplaceItemAsync<Hotel>(hotel, hotel.id, new PartitionKey(hotel.id));
+
+                }
+                MessageBox.Show("Success", "Successfully done", MessageBoxButtons.OK, MessageBoxIcon.Information);
+                WriteToLog("hotels "+ selectedActivity+ " succesfully into " + db + " - " + tb);
+            }
+            catch (Exception ex)
+            {
+
+                MessageBox.Show(ex.Message);
+            }
+        }
+
+        private void loadJsonFileBtn_Click(object sender, EventArgs e)
+        {
+            OpenFileDialog ofd = new OpenFileDialog();
+            ofd.Title = "Open Compatible Json File";
+            ofd.Filter = "JSON files (*.json)|*.json";
+
+            if (ofd.ShowDialog() == DialogResult.OK)
+            {
+                String jsoncontentstring = File.ReadAllText(ofd.FileName);
+                jsonRichTextBox.Text = jsoncontentstring;
+            }
+            else
+            {
+                MessageBox.Show("Cancel was pressed", "Cancelled", MessageBoxButtons.OKCancel, MessageBoxIcon.Information);
+            }
+        }
+
+        
+
+        private void groupBox13_Leave(object sender, EventArgs e)
+        {
+            string hotelAsStr = jsonRichTextBox.Text;
+            bool validJson = checkJsonValidation(hotelAsStr);
+
+        }
+
+        private void tabControl1_TabIndexChanged(object sender, EventArgs e)
+        {
+            getUpdatedLogData();
+        }
+
+        private void tabPage1_Enter(object sender, EventArgs e)
+        {
+            getUpdatedLogData();
         }
     }
 }
